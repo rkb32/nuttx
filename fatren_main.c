@@ -117,6 +117,29 @@ int main(int argc, char *argv[])
       return i != 0;
     }
 
+  /* fatren pc: a card written on a PC, where NoteMe.md has the short name
+   * NOTEME.MD and not NOTEME~1.MD
+   */
+
+  if (!strcmp(argv[1], "pc"))
+    {
+      int ex;
+      int any;
+      g_dir = "/mnt";
+      check("pc files are there", has("NoteMe.md", "note") && has("GAPNAM.MD", "gap"));
+      ren("NoteMe.md", "NOTEME.MD", 1);
+      check("pc content", has("NOTEME.MD", "note"));
+      ren("PhotoS", "PHOTOS", 1);
+      check("pc directory content", has("PHOTOS/In.txt", "inside"));
+      check("pc GAPNAM.MD -> gapnam.md returns 0", rename(p("GAPNAM.MD"), p("gapnam.md")) == 0);
+      check("pc short to short content", has("gapnam.md", "gap"));
+      count(g_dir, "gapnam.md", &ex, &any);
+      check("pc short to short listed once", any == 1);
+      printf("FATREN NOTE short to short shows the new name: %d\n", ex);
+      printf("FATREN PCDONE lfn %d lcnames %d checks %d bad %d\n", LFN, LC, g_n, g_bad);
+      return g_bad != 0;
+    }
+
   root[0] = 0;
   strncat(root, argv[1], sizeof(root) - 1);
   g_dir = root;
@@ -139,19 +162,6 @@ int main(int argc, char *argv[])
       ren("MyLongFileName.txt", "MYLONGFILENAME.TXT", 1);
       check("content after long", has("MYLONGFILENAME.TXT", "long"));
       unlink(p("MYLONGFILENAME.TXT"));
-    }
-
-  if (LFN && LC)
-    {
-      int ex;
-      int any;
-      put("NoteMe.md", "short to short");
-      check("NOTEME.MD -> noteme.md returns 0", rename(p("NOTEME.MD"), p("noteme.md")) == 0);
-      check("content after short to short", has("noteme.md", "short to short"));
-      count(g_dir, "noteme.md", &ex, &any);
-      check("short to short listed once", any == 1);
-      printf("FATREN NOTE short to short shows the new name: %d\n", ex);
-      unlink(p("noteme.md"));
     }
 
   mkdir(p("photos"), 0777);

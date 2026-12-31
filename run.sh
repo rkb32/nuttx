@@ -27,5 +27,16 @@ for f in "12 4000" "16 20000" "32 70000"; do set -- $f; L=log-$1.txt; : > $L
   echo "$out" | grep -vE "^(fsck|Checking|  )|starts at|sectors/track|Media byte|^$" | head -12 | sed "s/^/RESULT fsck($e) /"
   if ! grep -qa "FATREN MKFS $1 ret 0" $L || ! grep -qa "FATREN DONE" $L || grep -qaE "FATREN BAD|AddressSan|runtime error" $L; then rc=1; fi
 done
+mkdir -p pc/PhotoS; printf note > pc/NoteMe.md; printf gap > pc/GapNam.md; printf inside > pc/PhotoS/In.txt
+truncate -s 2048000 host/pc.img; mkfs.vfat -F 12 host/pc.img >/dev/null; mcopy -s -i host/pc.img pc/NoteMe.md pc/GapNam.md pc/PhotoS ::/
+mdir -/ -i host/pc.img ::/ | grep -E "  " | sed 's/^/RESULT pc before /'
+L=log-pc.txt; : > $L
+( sleep 2; for c in "mkrd -m 7 -s 512 4000" "mount -t hostfs -o fs=$T/host /host" "dd if=/host/pc.img of=/dev/ram7 bs=512" "mount -t vfat /dev/ram7 /mnt" "ls -l /mnt" "hello pc" "umount /mnt" "dd if=/dev/ram7 of=/host/pcout.img bs=512"; do echo "$c"; sleep 4; done; echo poweroff; sleep 1 ) | timeout 90 w/nuttx/nuttx > $L 2>&1 || true
+echo "RESULT == $V PC card bad $(grep -ac 'FATREN BAD' $L)"
+grep -aE "FATREN|AddressSan|runtime error|ssert|failed" $L | cut -c1-150 | sed 's/^/RESULT /'
+mdir -/ -i host/pcout.img ::/ 2>&1 | grep -E "  " | sed 's/^/RESULT pc after /'
+if out=$(fsck.fat -vn host/pcout.img 2>&1); then e=0; else e=$?; fi
+echo "$out" | grep -vE "^(fsck|Checking|  )|starts at|sectors/track|Media byte|^$" | sed "s/^/RESULT fsck($e) /"
+if ! grep -qa "FATREN PCDONE" $L || grep -qaE "FATREN BAD|AddressSan|runtime error" $L; then rc=1; fi
 echo "RESULT $V rc $rc"
 [ $V = BASE ] || exit $rc
