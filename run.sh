@@ -1,0 +1,24 @@
+#!/bin/bash
+# run.sh BASE|FIX LFN LC : build sim, then run the test on FAT12, FAT16 and FAT32 with ASan and UBSan
+set -e
+V=$1; T=$PWD; mkdir -p w host; cd w
+git clone -q --depth 1 https://github.com/apache/nuttx nuttx; git clone -q --depth 1 https://github.com/apache/nuttx-apps apps
+echo "RESULT nuttx $(git -C nuttx rev-parse HEAD)"
+[ $V = FIX ] && git -C nuttx apply $T/fix.patch
+cp $T/fatren_main.c apps/examples/hello/hello_main.c
+cd nuttx; ./tools/configure.sh sim:nsh >/dev/null
+on()  { sed -i "/CONFIG_$1[= ]/d" .config; echo "CONFIG_$1=${2:-y}" >> .config; }
+off() { sed -i "/CONFIG_$1[= ]/d" .config; echo "# CONFIG_$1 is not set" >> .config; }
+on MM_UMM_CUSTOMIZE_MANAGER; on SIM_ASAN; on SIM_UBSAN; on EXAMPLES_HELLO_STACKSIZE 65536; on DRVR_MKRD; on FSUTILS_MKFATFS; off SIM_NETDEV; off COVERAGE_ALL; off COVERAGE_TOOLCHAIN; off SYSTEM_GCOV
+[ $2 = 1 ] && on FAT_LFN || off FAT_LFN; [ $3 = 1 ] && on FAT_LCNAMES || off FAT_LCNAMES
+make olddefconfig >/dev/null 2>&1; grep -E 'FAT_L|SIM_ASAN|DRVR_MKRD' .config | sed 's/^/RESULT /'
+make -j$(nproc) > $T/build.log 2>&1 || { grep -m20 -B2 -A4 error: $T/build.log; tail -20 $T/build.log; exit 1; }
+grep -i "warning.*fat\|fat.*warning" $T/build.log | sed 's/^/RESULT /' || true
+if [ $V = FIX ]; then gcc -o /tmp/nxstyle tools/nxstyle.c; for f in fs/fat/fs_fat32.c fs/fat/fs_fat32.h fs/fat/fs_fat32dirent.c; do /tmp/nxstyle $f | sed 's/^/RESULT style /'; done || true; fi
+cd $T; export ASAN_OPTIONS=detect_leaks=0
+for f in "12 4000" "16 20000" "32 70000"; do set -- $f
+  ( sleep 2; for c in "mkrd -m 7 -s 512 $2" "mkfatfs -F $1 -r 128 /dev/ram7" "mount -t vfat /dev/ram7 /mnt" "hello /mnt" ; do echo "$c"; sleep 1; done; sleep 12
+    for c in "umount /mnt" "mount -t hostfs -o fs=$T/host /host" "dd if=/dev/ram7 of=/host/fat$1.img bs=512" ; do echo "$c"; sleep 2; done; sleep 6; echo poweroff; sleep 1 ) | timeout 60 w/nuttx/nuttx > log-$1.txt 2>&1 || true
+  echo "RESULT == $V FAT$1"; grep -aE "FATREN|AddressSan|runtime error|ssert|failed" log-$1.txt | cut -c1-150 | sort | uniq -c | head -30 | sed 's/^/RESULT /'
+  ls -l host/fat$1.img 2>/dev/null; fsck.fat -vn host/fat$1.img 2>&1 | grep -vE "^(fsck|Checking|  )" | head -12 | sed 's/^/RESULT fsck /'
+done
