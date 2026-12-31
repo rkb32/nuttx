@@ -6,7 +6,9 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <dirent.h>
+#include <stdlib.h>
 #include <sys/stat.h>
+#include "fsutils/mkfatfs.h"
 
 #ifdef CONFIG_FAT_LFN
 #  define LFN 1
@@ -100,6 +102,21 @@ int main(int argc, char *argv[])
   int i;
   int full;
 
+  if (argc < 2) return 2;
+
+  /* fatren mk TYPE: format with one sector per cluster */
+
+  if (argc > 2 && !strcmp(argv[1], "mk"))
+    {
+      struct fat_format_s fmt = FAT_FORMAT_INITIALIZER;
+      fmt.ff_fattype = atoi(argv[2]);
+      fmt.ff_clustshift = fmt.ff_fattype == 12 ? 0xff : 0;
+      fmt.ff_rootdirentries = 128;
+      i = mkfatfs("/dev/ram7", &fmt);
+      printf("FATREN MKFS %d ret %d errno %d\n", fmt.ff_fattype, i, i ? errno : 0);
+      return i != 0;
+    }
+
   root[0] = 0;
   strncat(root, argv[1], sizeof(root) - 1);
   g_dir = root;
@@ -115,6 +132,27 @@ int main(int argc, char *argv[])
   ren("ReadMe.md", "README.MD", 1);
   check("content after mixed", has("README.MD", "mixed"));
   unlink(p("README.MD"));
+
+  if (LFN)
+    {
+      put("MyLongFileName.txt", "long");
+      ren("MyLongFileName.txt", "MYLONGFILENAME.TXT", 1);
+      check("content after long", has("MYLONGFILENAME.TXT", "long"));
+      unlink(p("MYLONGFILENAME.TXT"));
+    }
+
+  if (LFN && LC)
+    {
+      int ex;
+      int any;
+      put("NoteMe.md", "short to short");
+      check("NOTEME.MD -> noteme.md returns 0", rename(p("NOTEME.MD"), p("noteme.md")) == 0);
+      check("content after short to short", has("noteme.md", "short to short"));
+      count(g_dir, "noteme.md", &ex, &any);
+      check("short to short listed once", any == 1);
+      printf("FATREN NOTE short to short shows the new name: %d\n", ex);
+      unlink(p("noteme.md"));
+    }
 
   mkdir(p("photos"), 0777);
   put("photos/x", "in dir");
@@ -179,8 +217,18 @@ int main(int argc, char *argv[])
   put("keep.txt", "keep me");
   for (i = 0; i < 600 && put((snprintf(a, sizeof(a), "F%d", i), a), ""); i++);
   full = i;
-  ren("keep.txt", "KEEP.TXT", 1);
-  check("full directory content", has("KEEP.TXT", "keep me"));
+  if (LFN && !LC && full < 600)
+    {
+      /* Two different names here, so this needs a free entry and must fail */
+
+      check("full directory: rename fails", rename(p("keep.txt"), p("KEEP.TXT")) < 0);
+      check("full directory: file is kept", has("keep.txt", "keep me"));
+    }
+  else
+    {
+      ren("keep.txt", "KEEP.TXT", 1);
+      check("full directory content", has("KEEP.TXT", "keep me"));
+    }
 
   printf("FATREN DONE lfn %d lcnames %d files until full %d checks %d bad %d\n", LFN, LC, full, g_n, g_bad);
   return g_bad != 0;

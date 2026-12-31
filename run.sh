@@ -2,7 +2,8 @@
 # run.sh BASE|FIX LFN LC : build sim, then run the test on FAT12, FAT16 and FAT32 with ASan and UBSan
 set -e
 V=$1; T=$PWD; mkdir -p w host; cd w
-git clone -q --depth 1 https://github.com/apache/nuttx nuttx; git clone -q --depth 1 https://github.com/apache/nuttx-apps apps
+get() { git init -q $1; git -C $1 fetch -q --depth 1 https://github.com/apache/$2 $3; git -C $1 checkout -q FETCH_HEAD; }
+get nuttx nuttx 630e49c58b9dfbd16dca3d34aeca44edf4aac173; get apps nuttx-apps 4b2873abec374e7aca41510a2a7c34e144eb26de
 echo "RESULT nuttx $(git -C nuttx rev-parse HEAD)"
 [ $V = FIX ] && git -C nuttx apply $T/fix.patch
 cp $T/fatren_main.c apps/examples/hello/hello_main.c
@@ -15,10 +16,16 @@ make olddefconfig >/dev/null 2>&1; grep -E 'FAT_L|SIM_ASAN|DRVR_MKRD' .config | 
 make -j$(nproc) > $T/build.log 2>&1 || { grep -m20 -B2 -A4 error: $T/build.log; tail -20 $T/build.log; exit 1; }
 grep -i "warning.*fat\|fat.*warning" $T/build.log | sed 's/^/RESULT /' || true
 if [ $V = FIX ]; then gcc -o /tmp/nxstyle tools/nxstyle.c; for f in fs/fat/fs_fat32.c fs/fat/fs_fat32.h fs/fat/fs_fat32dirent.c; do /tmp/nxstyle $f | sed 's/^/RESULT style /'; done || true; fi
-cd $T; export ASAN_OPTIONS=detect_leaks=0
-for f in "12 4000" "16 20000" "32 70000"; do set -- $f
-  ( sleep 2; for c in "mkrd -m 7 -s 512 $2" "mkfatfs -F $1 -r 128 /dev/ram7" "mount -t vfat /dev/ram7 /mnt" "hello /mnt" ; do echo "$c"; sleep 1; done; sleep 12
-    for c in "umount /mnt" "mount -t hostfs -o fs=$T/host /host" "dd if=/dev/ram7 of=/host/fat$1.img bs=512" ; do echo "$c"; sleep 2; done; sleep 6; echo poweroff; sleep 1 ) | timeout 60 w/nuttx/nuttx > log-$1.txt 2>&1 || true
-  echo "RESULT == $V FAT$1"; grep -aE "FATREN|AddressSan|runtime error|ssert|failed" log-$1.txt | cut -c1-150 | sort | uniq -c | head -30 | sed 's/^/RESULT /'
-  ls -l host/fat$1.img 2>/dev/null; fsck.fat -vn host/fat$1.img 2>&1 | grep -vE "^(fsck|Checking|  )" | head -12 | sed 's/^/RESULT fsck /'
+cd $T; export ASAN_OPTIONS=detect_leaks=0; rc=0
+for f in "12 4000" "16 20000" "32 70000"; do set -- $f; L=log-$1.txt; : > $L
+  ( sleep 2; for c in "mkrd -m 7 -s 512 $2" "hello mk $1" "mount -t vfat /dev/ram7 /mnt" "hello /mnt"; do echo "$c"; sleep 2; done
+    for i in $(seq 60); do grep -qa "FATREN DONE" $L && break; sleep 1; done
+    for c in "umount /mnt" "mount -t hostfs -o fs=$T/host /host" "dd if=/dev/ram7 of=/host/fat$1.img bs=512"; do echo "$c"; sleep 2; done; sleep 6; echo poweroff; sleep 1 ) | timeout 120 w/nuttx/nuttx > $L 2>&1 || true
+  echo "RESULT == $V FAT$1 bad $(grep -ac 'FATREN BAD' $L)"
+  grep -aE "FATREN|AddressSan|runtime error|ssert|failed" $L | cut -c1-150 | awk '!/BAD (aBc|x[0-9]|many)/ || n++ < 4' | sed 's/^/RESULT /'
+  if out=$(fsck.fat -vn host/fat$1.img 2>&1); then e=0; else e=$?; fi
+  echo "$out" | grep -vE "^(fsck|Checking|  )|starts at|sectors/track|Media byte|^$" | head -12 | sed "s/^/RESULT fsck($e) /"
+  if ! grep -qa "FATREN MKFS $1 ret 0" $L || ! grep -qa "FATREN DONE" $L || grep -qaE "FATREN BAD|AddressSan|runtime error" $L; then rc=1; fi
 done
+echo "RESULT $V rc $rc"
+[ $V = BASE ] || exit $rc
