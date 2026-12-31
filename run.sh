@@ -6,6 +6,8 @@ get() { git init -q $1; git -C $1 fetch -q --depth 1 https://github.com/apache/$
 get nuttx nuttx 630e49c58b9dfbd16dca3d34aeca44edf4aac173; get apps nuttx-apps 4b2873abec374e7aca41510a2a7c34e144eb26de
 echo "RESULT nuttx $(git -C nuttx rev-parse HEAD)"
 [ $V = FIX ] && git -C nuttx apply $T/fix.patch
+# PR24600 = both commits of https://github.com/apache/nuttx/pull/24600 at a fixed commit
+if [ $V = PR24600 ]; then git -C nuttx fetch -q --depth 3 https://github.com/apache/nuttx 63371ad65b1ed58f55fade44fd0f132fc2eedc99; git -C nuttx diff FETCH_HEAD~2 FETCH_HEAD -- fs/fat > $T/pr.patch; git -C nuttx apply $T/pr.patch; git -C nuttx diff --stat | sed 's/^/RESULT /'; fi
 cp $T/fatren_main.c apps/examples/hello/hello_main.c
 cd nuttx; ./tools/configure.sh sim:nsh >/dev/null
 on()  { sed -i "/CONFIG_$1[= ]/d" .config; echo "CONFIG_$1=${2:-y}" >> .config; }
@@ -39,4 +41,4 @@ if out=$(fsck.fat -vn host/pcout.img 2>&1); then e=0; else e=$?; fi
 echo "$out" | grep -vE "^(fsck|Checking|  )|starts at|sectors/track|Media byte|^$" | sed "s/^/RESULT fsck($e) /"
 if ! grep -qa "FATREN PCDONE" $L || grep -qaE "FATREN BAD|AddressSan|runtime error" $L; then rc=1; fi
 echo "RESULT $V rc $rc"
-[ $V = BASE ] || exit $rc
+[ $V != FIX ] || exit $rc

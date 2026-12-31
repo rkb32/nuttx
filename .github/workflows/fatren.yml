@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: [BASE, FIX]
+        v: [PR24600]
         n: ["1 1", "1 0", "0 1", "0 0"]
     steps:
       - uses: actions/checkout@v4
